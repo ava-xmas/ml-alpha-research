@@ -19,8 +19,9 @@ def clean_missing_vals(df):
 
 def create_features(df, ticker):
     df['Returns'] = df['Close'] / df['Close'].shift(1) -1
-    df['Momentum'] = df['Returns'].rolling(20).sum()
+    df['Momentum'] = df['Returns'].rolling(window=20).sum()
     df['Volatility'] = df['Returns'].rolling(window=20).std()
+    df['MeanReversion'] = df['Close'] / df['Close'].rolling(window=20).mean() -1
     df['VolumeSignal'] = df['Volume'] / df['Volume'].rolling(window=20).mean()
     df['ForwardReturn'] = df['Close'].shift(-5) / df['Close'] -1
     df['Ticker'] = ticker
@@ -51,31 +52,35 @@ def plot_features(df):
 
 # Plot Feature Histograms
 def plot_feature_distribution(df):
-
     momentum_scaled = (df['Momentum'] - df['Momentum'].mean()) / df['Momentum'].std()
     volatility_scaled = (df['Volatility'] - df['Volatility'].mean()) / df['Volatility'].std()
+    meanrev_scaled = (df['MeanReversion'] - df['MeanReversion'].mean()) / df['MeanReversion'].std()
     volume_scaled = (df['VolumeSignal'] - df['VolumeSignal'].mean()) / df['VolumeSignal'].std()
 
-    plt.figure(figsize=(12,4))
+    plt.figure(figsize=(16,4))
 
-    plt.subplot(1,3,1)
+    plt.subplot(1,4,1)
     plt.hist(momentum_scaled, bins=50)
-    plt.title("Momentum (Scaled)")
+    plt.title("Momentum")
 
-    plt.subplot(1,3,2)
+    plt.subplot(1,4,2)
     plt.hist(volatility_scaled, bins=50)
-    plt.title("Volatility (Scaled)")
+    plt.title("Volatility")
 
-    plt.subplot(1,3,3)
+    plt.subplot(1,4,3)
+    plt.hist(meanrev_scaled, bins=50)
+    plt.title("Mean Reversion")
+
+    plt.subplot(1,4,4)
     plt.hist(volume_scaled, bins=50)
-    plt.title("VolumeSignal (Scaled)")
+    plt.title("VolumeSignal")
 
     plt.show()
 
 # Finalize Feature Dataset
 def finalize(df):
     df = df.copy()
-    for feature in ['Momentum', 'Volatility', 'VolumeSignal']:
+    for feature in ['Momentum', 'Volatility','MeanReversion', 'VolumeSignal']:
         df[feature] = winsorize(df[feature], limits=[0.01, 0.01]).data
     df['Volatility'] = np.log(df['Volatility'])
     df['VolumeSignal'] = np.log(df['VolumeSignal'])
@@ -124,6 +129,7 @@ grouped_data = df.groupby(by='Date')
 ic_lists = {
     'Momentum': [],
     'Volatility': [],
+    'MeanReversion': [],
     'VolumeSignal': []
 }
 
@@ -135,6 +141,7 @@ for (date, group_df) in grouped_data:
 ic_vals = {
     'Momentum': [],
     'Volatility': [],
+    'MeanReversion': [],
     'VolumeSignal': []
 }
 

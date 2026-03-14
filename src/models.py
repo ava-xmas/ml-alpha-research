@@ -46,10 +46,10 @@ test_set = data[SPLIT:]
 train_set.reset_index(drop=True, inplace=True)
 test_set.reset_index(drop=True, inplace=True)
 
-X_train = train_set.loc[:, ['Momentum', 'Volatility', 'VolumeSignal']]
+X_train = train_set.loc[:, ['Momentum', 'Volatility', 'MeanReversion', 'VolumeSignal']]
 y_train = train_set['ForwardReturn']
 
-X_test = test_set.loc[:, ['Momentum', 'Volatility', 'VolumeSignal']]
+X_test = test_set.loc[:, ['Momentum', 'Volatility', 'MeanReversion', 'VolumeSignal']]
 y_test = test_set['ForwardReturn']
 
 
