@@ -133,12 +133,19 @@ The vectorised backtesting engine simulates daily portfolio construction:
 
 | Model | Ann. Return | Sharpe Ratio | Max Drawdown | Avg Turnover |
 |---|---|---|---|---|
-| Linear Regression | — | — | — | — |
-| Random Forest | — | — | — | — |
-| XGBoost | — | — | — | — |
-| **SPY Benchmark** | — | — | — | — |
+| Linear Regression | +80.08% | 1.486 | -71.92% | 0.335 |
+| Random Forest | +5.98% | 0.355 | -78.31% | 0.364 |
+| XGBoost | +20.99% | 0.640 | -63.02% | 0.636 |
+| **SPY Benchmark** | +20.11% | 1.287 | -18.76% | N/A |
 
-*Run the pipeline to populate this table with live results on your machine.*
+*The strategy is a fully invested long-short portfolio without capital constraints or leverage limits.
+As a result, annualised returns appear high relative to real-world deployable strategies.*
+
+## Strategy Equity Curve
+
+The figure below shows the out-of-sample equity curves for all models compared against a buy-and-hold SPY benchmark.
+
+![Strategy Equity Curve](equity_curve.png)
 
 ### Key Metrics
 
