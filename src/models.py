@@ -1,80 +1,109 @@
-import pandas as pd
+"""Expanding annual fits and cross-sectional forecast diagnostics."""
+
 import numpy as np
-from sklearn.linear_model import LinearRegression
+import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
-from scipy.stats import pearsonr
-import xgboost as xgb
-import matplotlib.pyplot as plt
+from sklearn.linear_model import LinearRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from xgboost import XGBRegressor
+
+from .features import fold_features
+
+FIRST_TEST = 2016
+LEARNED = ["Linear Regression", "Random Forest", "XGBoost"]
+SCORES = LEARNED + ["Momentum", "Reversal"]
 
 
-def eval_score(test_set, y_pred, model):
-    test_set = test_set.copy()
-    test_set['PredictedReturn'] = y_pred
-
-    daily_ic = []
-    grouped_test = test_set.groupby(by='Date')
-    
-    for date, grouped_df in grouped_test:
-        ic_val = pearsonr(grouped_df['ForwardReturn'], grouped_df['PredictedReturn'])[0]
-        if not np.isnan(ic_val):
-            daily_ic.append(ic_val)
-
-    daily_ic_arr = np.array(daily_ic)
-    mean_ic = daily_ic_arr.mean()
-    std_ic = daily_ic_arr.std()
-    ic_ir = mean_ic / std_ic
-    print(f"{model} Results: ")
-    print(mean_ic, std_ic, ic_ir, len(daily_ic))
+def make_models():
+    return {
+        "Linear Regression": make_pipeline(StandardScaler(), LinearRegression()),
+        "Random Forest": RandomForestRegressor(
+            n_estimators=200, max_depth=4, min_samples_leaf=50, random_state=42, n_jobs=1
+        ),
+        "XGBoost": XGBRegressor(
+            objective="reg:squarederror", n_estimators=300, learning_rate=0.05,
+            max_depth=3, subsample=0.8, colsample_bytree=0.8, random_state=42,
+            tree_method="hist", n_jobs=1
+        ),
+    }
 
 
-data = pd.read_parquet("data/processed/final_feature_dataset.parquet")
+def walk_forward(panel, first_year=FIRST_TEST):
+    if panel.duplicated(["Date", "Ticker"]).any():
+        raise ValueError("Duplicate date and ticker")
+    years = panel.Date.dt.year
+    for year, test in panel.loc[years >= first_year].groupby(years):
+        # A label ending on the first test signal date is also excluded.
+        cutoff = test.Date.min()
+        train = panel.loc[(panel.Date < cutoff) & (panel.Exit < cutoff)]
+        if train.empty:
+            raise ValueError("No fully observed training labels")
+        yield year, train, test
 
 
-# Momentum, Volatility and VolumeSignal -> Features
-# ForwardReturn -> Target
-
-data.sort_values(by='Date', inplace=True)
-
-
-# Time-based train/test split
-
-SPLIT = round(0.8 * len(data))
-
-train_set = data[:SPLIT]
-test_set = data[SPLIT:]
-
-train_set.reset_index(drop=True, inplace=True)
-test_set.reset_index(drop=True, inplace=True)
-
-X_train = train_set.loc[:, ['Momentum', 'Volatility', 'MeanReversion', 'VolumeSignal']]
-y_train = train_set['ForwardReturn']
-
-X_test = test_set.loc[:, ['Momentum', 'Volatility', 'MeanReversion', 'VolumeSignal']]
-y_test = test_set['ForwardReturn']
+def daily_ic(df, score, rank=False):
+    """Pearson or average-rank correlation by date. Omit undefined correlations."""
+    pair = df[[score, "ForwardReturn"]].astype(float)
+    if rank:
+        pair = pair.groupby(df.Date).rank()
+    if not np.isfinite(pair.values).all():
+        raise ValueError("Missing score or outcome in IC calculation")
+    grouped = pair.groupby(df.Date)
+    varying = grouped.nunique().min(axis=1) > 1
+    centered = pair - grouped.transform("mean")
+    cross = (centered[score] * centered.ForwardReturn).groupby(df.Date).sum()
+    ss = centered.pow(2).groupby(df.Date).sum()
+    scale = np.sqrt(ss[score] * ss.ForwardReturn)
+    return (cross / scale.where(varying & (scale > 0))).clip(-1, 1)
 
 
-# Linear Regression
-model = LinearRegression()
-model.fit(X_train, y_train)
-
-y_pred = model.predict(X_test)
-
-eval_score(test_set, y_pred, "Linear Regression")
-
-
-# Random Forest
-regressor = RandomForestRegressor(n_estimators=100, random_state=42)
-regressor.fit(X_train, y_train)
-
-y_pred = regressor.predict(X_test)
-
-eval_score(test_set, y_pred, "Random Forest")
+def hac_se(series, lags=10):
+    """Newey-West standard error of the time-series mean, Bartlett weights."""
+    x = np.asarray(series.dropna(), dtype=float)
+    n = len(x)
+    if n < 2:
+        return np.nan
+    x = x - x.mean()
+    variance = x @ x
+    for k in range(1, min(n, lags + 1)):
+        variance += 2 * (1 - k / (lags + 1)) * (x[k:] @ x[:-k])
+    return np.sqrt(max(variance, 0)) / n
 
 
-# XGBoost
-xbg_model = xgb.XGBRegressor(objective='reg:squarederror', n_estimators=100, random_state=42)
-xbg_model.fit(X_train, y_train)
+def ic_summary(df, scores=SCORES):
+    rows = {}
+    for name in scores:
+        ic = daily_ic(df, name)
+        se = hac_se(ic)
+        rows[name] = {
+            "IC": ic.mean(), "Rank IC": daily_ic(df, name, rank=True).mean(),
+            "ICIR": ic.mean() / ic.std() if ic.std() > 0 else np.nan,
+            "IC low": ic.mean() - 1.96 * se, "IC high": ic.mean() + 1.96 * se,
+            "Dates": ic.count(),
+        }
+    return pd.DataFrame.from_dict(rows, orient="index")
 
-y_pred = xbg_model.predict(X_test)
 
-eval_score(test_set, y_pred, "XGBoost")
+def fit_predict(panel, first_year=FIRST_TEST):
+    predictions, diagnostics = [], []
+    for year, train, test in walk_forward(panel, first_year):
+        x_train, x_test = fold_features(train, test)
+        out = test[["Date", "Ticker", "Entry", "Exit", "ForwardReturn"]].copy()
+        out["Momentum"] = test.Momentum
+        out["Reversal"] = -test.MeanReversion
+        for name, model in make_models().items():
+            model.fit(x_train, train.ForwardReturn)
+            out[name] = model.predict(x_test)
+            fitted = train[["Date", "ForwardReturn"]].assign(score=model.predict(x_train))
+            diagnostics.append({
+                "Year": year, "Model": name, "Train rows": len(train),
+                "Last exit": train.Exit.max(), "First signal": test.Date.min(),
+                "Train IC": daily_ic(fitted, "score").mean(),
+                "Test IC": daily_ic(out, name).mean(),
+                "Rank IC": daily_ic(out, name, rank=True).mean(),
+                "RMSE": np.sqrt(((out[name] - out.ForwardReturn) ** 2).mean()),
+                "Zero RMSE": np.sqrt(out.ForwardReturn.pow(2).mean()),
+            })
+        predictions.append(out)
+    return pd.concat(predictions, ignore_index=True), pd.DataFrame(diagnostics)

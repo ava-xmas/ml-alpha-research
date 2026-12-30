@@ -1,328 +1,103 @@
-<div align="center">
+# Can four price and volume features rank US stocks five days ahead?
 
-# ML Alpha Discovery & Backtesting Framework
+I compared linear regression, Random Forest and XGBoost on the same 19-stock universe. The question was whether a better fit to past returns would translate into better stock selection after trading costs.
 
-**A quantitative research pipeline for discovering predictive signals in US equity markets and validating them through rigorous out-of-sample simulation.**
+**Linear regression had the strongest out-of-sample result.** Its five-session long–short portfolio compounded at **5.47% annually** after a one-way cost of 5 basis points. Its mean daily information coefficient (IC) was 0.0218, with a 95% interval of **[−0.0046, 0.0483]**. The data leave substantial uncertainty about whether the ranking signal persists.
 
-[![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
-[![pandas](https://img.shields.io/badge/pandas-2.x-150458?style=flat-square&logo=pandas)](https://pandas.pydata.org)
-[![scikit-learn](https://img.shields.io/badge/scikit--learn-1.x-F7931E?style=flat-square&logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
-[![XGBoost](https://img.shields.io/badge/XGBoost-2.x-006400?style=flat-square)](https://xgboost.readthedocs.io)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
+## Out-of-sample results
 
-</div>
+Ten annual refits produced 46,894 predictions per model across 2,508 signal dates. The portfolio traded 502 consecutive five-session periods from **January 5, 2016 to December 29, 2025**. The first and last calendar years are partial.
 
----
+| Model | IC | Rank IC | ICIR | CAGR | Vol | Sharpe | Max DD | Traded/yr |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Linear Regression | 0.0218 | 0.0189 | 0.061 | 5.47% | 12.05% | 0.50 | -24.12% | 43.9 |
+| Random Forest | 0.0044 | 0.0084 | 0.012 | 0.62% | 10.74% | 0.11 | -23.55% | 41.7 |
+| XGBoost | 0.0074 | 0.0078 | 0.021 | -0.49% | 10.42% | 0.01 | -21.55% | 58.4 |
+| Momentum | 0.0013 | 0.0025 | 0.004 | -0.34% | 12.94% | 0.04 | -30.66% | 37.7 |
+| Reversal | 0.0013 | -0.0026 | 0.004 | -4.43% | 12.83% | -0.29 | -48.31% | 44.9 |
+| SPY | — | — | — | 15.02% | 18.02% | 0.87 | -33.72% | 0.2 |
 
-## Overview
+IC columns use all daily forecasts. Portfolio metrics use realized daily changes in marked wealth. Volatility and Sharpe are annualized. Traded/yr is total absolute buys and sells divided by pre-trade capital, summed and annualized. SPY is a frictionless buy-and-hold reference with market exposure. Momentum and reversal use the same long–short rules as the fitted models.
 
-This project implements a full **quantitative alpha research pipeline** — the kind used by systematic hedge funds to discover whether statistical patterns in historical price and volume data can reliably predict short-horizon equity returns.
+![Daily portfolio values and drawdowns on matched trading dates](equity_curve.png)
 
-The pipeline covers every stage of the research process:
+### What changed my interpretation
 
-```
-Market Data  →  Feature Engineering  →  ML Model Training  →  Backtesting  →  Performance Report
-  (yfinance)       (4 alpha signals)      (3 models, WFV)      (with costs)     (Sharpe, DD, IR)
-```
+- **Fit versus generalization.** XGBoost averaged 0.1343 training IC and 0.0073 test IC across annual folds. Linear regression averaged 0.0314 and 0.0217. The more flexible models lost most of their apparent advantage on unseen dates. All three mean IC intervals include zero.
+- **Market periods.** The linear portfolio returned +30.07% in 2020 and −17.30% in 2022. All three models had negative test IC in 2022 and 2025. The linear portfolio still gained 3.04% in 2025. Daily ranking quality and returns from trading the extreme ranks every fifth session can differ.
+- **Rebalance timing.** The main rule starts with the first eligible signal. Starting one to four sessions later produced linear CAGRs of 2.39%, 3.89%, 1.18% and 3.81%. The first schedule happened to do best. Each offset uses complete holds, so endpoints vary slightly. The five paths share much of their history.
+- **Costs.** Before fees the linear portfolio compounded at 7.81% and XGBoost at 2.46%. XGBoost traded about 58 times capital per year. At 5 bp its CAGR fell below zero. At 20 bp every long–short strategy lost money.
 
-The core research question: **can a small set of price- and volume-derived features predict 5-day forward returns across a 22-stock US equity universe with statistically significant Information Coefficients?**
+![Annualized portfolio returns across one-way trading cost assumptions](results/costs.png)
 
----
+Explore the generated tables for [forecast intervals and returns](results/summary.csv), [fold diagnostics](results/folds.csv), [calendar returns](results/annual.csv), [costs](results/costs.csv) and [rebalance offsets](results/offsets.csv). CSV returns are decimals. Fold averages above give each year equal weight, whereas the main IC table gives each date equal weight.
 
-## Architecture
+## Data and trading clock
 
-```
-ml-alpha-backtest/
-│
-├── data/
-│   ├── raw/                    ← Downloaded OHLCV parquet files (gitignored)
-│   └── processed/              ← Feature-engineered datasets (gitignored)
-│
-├── src/
-│   ├── data_loader.py          ← Download & store raw OHLCV data via yfinance
-│   ├── features.py             ← Alpha signal computation, IC calculation
-│   ├── models.py               ← Walk-forward model training & evaluation
-│   ├── backtest.py             ← Vectorised long-short backtesting engine
-│   └── report.py               ← Performance metrics & visualisation
-│
-├── notebooks/
-│   ├── 01_eda.ipynb            ← Return distributions, correlation, volatility regimes
-│   ├── 02_features.ipynb       ← IC analysis, look-ahead bias proof, feature distributions
-│   ├── 03_modeling.ipynb       ← Walk-forward validation, overfitting analysis, importance
-│   └── 04_backtest.ipynb       ← Equity curves, drawdown, monthly heatmap, final metrics
-│
-├── tests/
-│   └── test_features.py        ← 50+ unit tests covering features, IC, metrics, bias
-│
-├── requirements.txt
-└── README.md
-```
+The input is cached daily Yahoo Finance data from `yfinance`. I use adjusted closes and volume for 2010–2025, the complete calendar years in the snapshot. SPY defines 4,024 trading sessions. The loader rejects duplicate dates, unexpected gaps and invalid prices. The stock list is fixed retrospectively.
 
----
-
-## Universe & Data
-
-| Sector | Tickers |
+| Group | Stocks |
 |---|---|
 | Technology | AAPL, MSFT, GOOGL, META, NVDA |
 | Finance | JPM, GS, BAC, WFC |
 | Consumer | AMZN, WMT, COST, TGT |
 | Healthcare | JNJ, PFE, UNH, MRNA |
 | Energy | XOM, CVX |
-| Benchmark | SPY, QQQ |
 
-- **Source:** Yahoo Finance via `yfinance` (free, no API key required)  
-- **Period:** 2010-01-01 to present  
-- **Frequency:** Daily OHLCV, split- and dividend-adjusted  
-- **Target variable:** 5-day forward log-return (`forward_return_5d`)
+META starts in May 2012 and MRNA in December 2018. Stocks become eligible after 20 trailing returns. Neither SPY nor QQQ enters the training or ranking universe.
 
----
+At the close of session $t$, I observe adjusted price $P_t$, volume $V_t$ and simple return $r_t=P_t/P_{t-1}-1$. Each window below includes $t$.
 
-## Alpha Signals
-
-Four features are engineered from raw price and volume data. Every feature is computed using only past data — **zero look-ahead bias by construction**.
-
-| Feature | Formula | Economic Rationale | Expected IC Sign |
-|---|---|---|---|
-| **Momentum** | `sum(returns, 20d)` | Past winners tend to continue winning (price trend persistence) | ＋ |
-| **Volatility** | `std(returns, 20d)` | High-volatility stocks tend to underperform on a risk-adjusted basis | — |
-| **Mean Reversion** | `close / MA(20) − 1` | Prices that deviate far from their average tend to revert | — |
-| **Volume Signal** | `log(volume / MA_vol(20))` | Abnormally high volume on up-days signals demand-driven buying pressure | ＋ |
-
-All features are winsorized at the 1st/99th percentile and log-transformed where appropriate before model training.
-
----
-
-## Methodology
-
-### No Look-Ahead Bias
-
-The most common and dangerous error in financial ML is leaking future data into the training set. This project enforces strict temporal integrity at every stage:
-
-- Rolling windows compute exclusively over past data (`rolling(n)` evaluated at day `t` uses days `t-n+1` through `t`)
-- The target variable (`forward_return_5d`) is shifted backward before any model ever sees it as a label
-- `StandardScaler` is fit **only on the training fold**, then applied to the test fold (`transform`, never `fit_transform` on test data)
-- The unit test suite includes a dedicated look-ahead bias test for every feature
-
-### Walk-Forward Validation
-
-Standard k-fold cross-validation is incorrect for time-series data — randomly shuffling dates leaks future information into training. This project uses an **expanding walk-forward split**:
-
-```
-|─────────── Training (80%) ───────────|── Test (20%) ──|
-                                         ↑
-                               All test dates strictly
-                               after all training dates
-```
-
-### Backtesting Engine
-
-The vectorised backtesting engine simulates daily portfolio construction:
-
-1. Model predicts 5-day forward return for every stock on every test day
-2. Stocks are ranked by predicted return
-3. **Long** top-5 predicted winners, **short** bottom-5 predicted losers
-4. Equal-weight both legs
-5. Deduct: flat transaction cost (0.1%) + proportional turnover penalty
-
----
-
-## Results
-
-> Results are computed on strictly **out-of-sample** data. No future information enters the evaluation at any stage.
-
-| Model | Ann. Return | Sharpe Ratio | Max Drawdown | Avg Turnover |
-|---|---|---|---|---|
-| Linear Regression | +80.08% | 1.486 | -71.92% | 0.335 |
-| Random Forest | +5.98% | 0.355 | -78.31% | 0.364 |
-| XGBoost | +20.99% | 0.640 | -63.02% | 0.636 |
-| **SPY Benchmark** | +20.11% | 1.287 | -18.76% | N/A |
-
-*The strategy is a fully invested long-short portfolio without capital constraints or leverage limits.
-As a result, annualised returns appear high relative to real-world deployable strategies.*
-
-## Strategy Equity Curve
-
-The figure below shows the out-of-sample equity curves for all models compared against a buy-and-hold SPY benchmark.
-
-![Strategy Equity Curve](equity_curve.png)
-
-### Key Metrics
-
-| Metric | Description |
+| Input | Definition over 20 sessions |
 |---|---|
-| **Sharpe Ratio** | `√252 × mean(r) / std(r)` — risk-adjusted return (target > 1.0) |
-| **Max Drawdown** | Largest peak-to-trough decline — measures tail risk |
-| **IC (Info. Coeff.)** | Pearson correlation of signal with forward return — measures signal quality |
-| **IC-IR** | `mean(IC) / std(IC)` — consistency of the signal over time |
-| **Turnover** | Fraction of portfolio replaced per day — drives transaction cost |
+| Momentum | Sum of simple returns |
+| Volatility | Sample standard deviation of returns |
+| MeanReversion | Close divided by mean close, minus one |
+| VolumeSignal | Volume divided by mean volume |
 
----
+The signal uses the completed bar. The earliest assumed execution is the **next close**. The target is the simple return from entry to exit,
 
-## Quick Start
+$$
+y_{i,t}=\frac{P_{i,t+6}}{P_{i,t+1}}-1.
+$$
 
-### 1. Clone and install
+For example, a Monday signal enters at Tuesday's close and exits the following Tuesday if there are no holidays. The move into the entry close earns nothing. Using trading sessions keeps the horizon intact through holidays.
 
-```bash
-git clone https://github.com/your-username/ml-alpha-backtest.git
-cd ml-alpha-backtest
-pip install -r requirements.txt
-```
+## Validation and portfolio accounting
 
-### 2. Download market data
+1. **Expand and purge.** The initial history spans 2010–2015. For each test year from 2016 through 2025, fit once on all earlier rows whose label exit is strictly before the first test signal. This removes six signal dates at each boundary. Test dates stay intact. Earlier test rows enter subsequent training once their outcomes are observable.
+2. **Fit transforms inside each fold.** Estimate pooled 1st and 99th percentiles on training features, clip both splits to those bounds, then log volatility and relative volume with a positive floor. Only ordinary least squares uses training-set standardization. Outcomes remain unclipped.
+3. **Compare fixed rules.** Random Forest uses 200 trees, depth 4 and a minimum leaf size of 50. XGBoost uses 300 depth-3 trees, learning rate 0.05, and 80% row and feature sampling. Both use seed 42. I kept the original backtest settings without tuning on the evaluation years. Baselines rank raw momentum and negative moving-average deviation. A zero-return forecast provides an RMSE reference.
+4. **Score every date.** IC is the cross-sectional Pearson correlation of forecasts and outcomes. Rank IC uses average ranks. ICIR is mean IC divided by its sample standard deviation, without annualization. Adjacent labels share four return intervals. Approximate 95% intervals use the mean daily IC plus or minus 1.96 Newey–West standard errors with Bartlett weights and 10 lags. These intervals do not adjust for trying multiple models.
+5. **Trade every fifth signal.** Long the top five and short the bottom five at 10% of pre-fee NAV per name. Break ties by ticker. Target gross exposure is 100% and net exposure is zero before fees. Positions drift between trades. A year boundary never forces an extra rebalance.
+6. **Charge actual changes.** Let $h_i^-$ be signed dollars held just before trading and $A^-$ pre-trade wealth. For target weights $w_i$, traded notional is $D=\sum_i |A^-w_i-h_i^-|$. Deduct $cD$ from cash at each trade, including opening and final liquidation. The base assumption is $c=0.0005$ per dollar bought or sold. A flip from +10% to −10% trades 20% of capital at unchanged prices. This turnover convention counts both sides.
+7. **Mark daily.** Signed holdings earn each adjusted close-to-close move once. I compound the daily NAV returns, including the entry fee in the first interval. For $N$ elapsed sessions, CAGR is $(A_N/A_0)^{252/N}-1$ with initial capital $A_0=1$. Volatility is $\sqrt{252}$ times daily sample standard deviation and Sharpe is $\sqrt{252}\,\bar r/s_r$ at a zero cash rate. Drawdown uses the running peak including initial capital. Sharpe is a descriptive statistic.
 
-```bash
-# Creates data/raw/<TICKER>.parquet for all 22 stocks
-python src/data_loader.py
-```
+## Reproduce
 
-### 3. Build the feature dataset
-
-```bash
-# Creates data/processed/final_feature_dataset.parquet
-python src/features.py
-```
-
-### 4. Train models and evaluate
+Use Python 3.12 in a virtual environment. Run from the repository root with that environment active.
 
 ```bash
-# Prints IC table for all three models
-python src/models.py
+python -m pip install -r requirements.txt
+python -m src.data_loader
+python -m src.report
+python run_notebooks.py
+python -m pytest -q
 ```
 
-### 5. Run the backtesting engine
+The loader downloads missing files to `data/raw/` and validates the cache. The report rebuilds the panel from raw bars and writes the tables and figures. Previously processed files are ignored. Imports do not download, train or write results. Notebook 03 refits the models and saves local predictions for notebook 04. The runner executes all four with separate kernels.
 
-```bash
-# Prints Sharpe ratio, max drawdown, turnover and plots equity curve
-python src/backtest.py
-```
+The checked-in tables and executed notebooks use one cached snapshot. Market data are excluded from Git. A fresh download may contain vendor revisions and change the numbers. The report prints a Markdown table so a new run can be compared with the published one.
 
-### 6. Explore notebooks
+| Research step | Implementation | Notebook |
+|---|---|---|
+| Coverage and daily returns | [data_loader.py](src/data_loader.py) | [01 · EDA](notebooks/01_eda.ipynb) |
+| Information timing and target | [features.py](src/features.py) | [02 · Features](notebooks/02_features.ipynb) |
+| Purging, fitting and IC | [models.py](src/models.py) | [03 · Modeling](notebooks/03_modeling.ipynb) |
+| Portfolio and sensitivity | [backtest.py](src/backtest.py), [report.py](src/report.py) | [04 · Backtest](notebooks/04_backtest.ipynb) |
 
-```bash
-jupyter notebook notebooks/
-```
+## Limits and next steps
 
-Open notebooks in order: `01_eda` → `02_features` → `03_modeling` → `04_backtest`
+The sample consists of surviving companies and omits delistings. Vendor-adjusted history can be revised. The small universe allows concentrated sector and market exposures even when dollar exposure starts at zero. The code assumes closing fills, fractional shares, available shorts and zero financing, collateral and borrow rates. A fixed basis-point charge cannot capture changing spreads, impact or capacity.
 
-### 7. Run the test suite
-
-```bash
-pytest tests/test_features.py -v
-```
-
----
-
-## Requirements
-
-```
-yfinance>=0.2
-pandas>=2.0
-numpy>=1.26
-scikit-learn>=1.4
-xgboost>=2.0
-scipy>=1.12
-matplotlib>=3.8
-seaborn>=0.13
-pyarrow>=15.0
-jupyter>=1.0
-pytest>=8.0
-```
-
-Install all at once:
-
-```bash
-pip install -r requirements.txt
-```
-
----
-
-## Test Suite
-
-The test suite (`tests/test_features.py`) contains **50+ unit tests** covering:
-
-| Test Class | What it Checks |
-|---|---|
-| `TestReturns` | Return formula correctness, NaN at first row |
-| `TestMomentum` | Rolling sum formula, warm-up NaNs, **no look-ahead bias** |
-| `TestVolatility` | Rolling std formula, non-negativity, **no look-ahead bias** |
-| `TestMeanReversion` | Formula, centred near zero, **no look-ahead bias** |
-| `TestVolumeSignal` | Ratio formula, positivity, log stability, **no look-ahead bias** |
-| `TestForwardReturn` | Target references future, NaN only at tail |
-| `TestFinalize` | Winsorisation clips extremes, log transforms are finite |
-| `TestIC` | Pearson IC formula, t-stat derivation, zero for independent signals |
-| `TestBacktestMetrics` | Sharpe formula, max drawdown known value, annualised return |
-| `TestDataIntegrity` | No duplicate (Date, Ticker) pairs, all columns present |
-| `TestWalkForwardSplit` | No date overlap, rows preserved, 80/20 fraction |
-| `TestEdgeCases` | Constant prices, large spikes, zero volume days |
-
-```
-pytest tests/test_features.py -v
-# Expected: 50+ passed, 0 failed
-```
-
----
-
-## Design Decisions & Tradeoffs
-
-### Why these four features?
-
-Each feature targets a distinct, academically documented market inefficiency:
-
-- **Momentum** — Jegadeesh & Titman (1993): price continuation at 3–12 month horizons is one of the most robust findings in empirical asset pricing
-- **Volatility** — Black (1972), Frazzini & Pedersen (2014): the low-beta / low-volatility anomaly; high-vol stocks are overpriced by leverage-constrained investors
-- **Mean Reversion** — Lo & MacKinlay (1988): negative autocorrelation at short horizons suggests microstructure-driven overshooting and subsequent reversion
-- **Volume Signal** — Blume, Easley & O'Hara (1994): volume conveys information about price trend quality that price alone cannot
-
-### Why Ridge / Random Forest / XGBoost?
-
-The three models sit at different points on the bias-variance tradeoff:
-
-| Model | Bias | Variance | Useful When |
-|---|---|---|---|
-| Ridge Regression | High | Low | Small training sets; interpretability required |
-| Random Forest | Medium | Medium | Non-linear patterns; robust baseline |
-| XGBoost | Low | High | Large data; willing to tune regularisation |
-
-### Known limitations
-
-1. **Survivorship bias** — the universe is built from stocks liquid enough to exist and be tracked today. Stocks that were delisted during the sample period are absent, biasing returns upward
-2. **Market impact not modelled** — the backtest assumes execution at daily closing prices with no price impact. In practice, even modest position sizes in less liquid names will incur impact costs beyond the flat 0.1% assumption
-3. **Short-window validation** — 5 years of daily data produces a Sharpe ratio estimate with a 95% confidence interval spanning roughly ±1.4. Conclusions about true strategy quality require longer track records
-4. **Single IC regime** — features were engineered and validated within a single macro regime (post-2010 US equities). Performance in structurally different regimes (sustained inflation, credit crisis) may differ
-
----
-
-## Extensions
-
-Planned or possible improvements:
-
-- [ ] **Fama-MacBeth regression** — correct for cross-sectional dependence in IC estimation
-- [ ] **Factor neutralisation** — remove beta and sector exposures from raw signals before prediction
-- [ ] **Walk-forward with monthly refit** — tighter out-of-sample validation using rolling monthly folds
-- [ ] **Long-only variant** — remove short leg to reduce shorting costs and complexity
-- [ ] **Streamlit dashboard** — interactive equity curve and IC explorer
-- [ ] **Alternative data** — incorporate VIX as a market regime feature
-- [ ] **SHAP values** — replace XGBoost gain importance with Shapley-based attribution
-
----
-
-## References
-
-| Paper | Relevance |
-|---|---|
-| Jegadeesh & Titman (1993) — *Returns to Buying Winners and Selling Losers* | Momentum anomaly |
-| Lo & MacKinlay (1988) — *Stock Market Prices Do Not Follow Random Walks* | Mean reversion at short horizons |
-| Fama & French (1992) — *The Cross-Section of Expected Stock Returns* | Factor model benchmark |
-| Grinold & Kahn (1999) — *Active Portfolio Management* | Fundamental Law of Active Management; IC framework |
-| Lo (2002) — *The Statistics of Sharpe Ratios* | Sharpe ratio significance testing |
-| Bailey & López de Prado (2014) — *The Deflated Sharpe Ratio* | Multiple testing correction |
-| Almgren & Chriss (2001) — *Optimal Execution of Portfolio Transactions* | Market impact modelling |
-
----
-
-<div align="center">
-
-Built as a portfolio project demonstrating quantitative research methodology, time-series-correct ML validation, and institutional-grade backtesting practices.
-
-</div>
+These are historical walk-forward estimates. Earlier versions of this project already examined part of the period, so the exercise has no untouched final holdout. I would next freeze the specification, record new predictions before observing returns, and repeat the study on a point-in-time universe with delisting returns and borrow costs.
